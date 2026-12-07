@@ -326,6 +326,7 @@ técnico logueado mientras la etiqueta no lleve firma).
 > ### Estado del arreglo (2026-12-07)
 >
 > - ✅ **En código, sin desplegar** (rama `fix/princity-contadores-sync`): `princity-counters` (clave corta) y `princity-sync` (`status` `ACTIVE`+`INACTIVE`, errores visibles, un solo aviso resumen).
+> - ✅ **`princity-sync` (modo normal) solo trae máquinas con comunicación en los últimos 30 días y clientes que tengan alguna**, y tiene **modo simulación** (`POST {"mode":"dry-run"}` + `Authorization: Bearer <secret key>`, no escribe nada). ⚠️ El campo de fecha (`currentCounter.date` de `/v1/deviceDetails`; `lastUpdate` no está en esa respuesta según la doc) **no está verificado contra la API real**: pendiente de comprobar con la primera simulación (si viene vacío todo saldrá `sin_fecha` y no se crearía nada).
 > - ⏳ **Queda:** desplegar las dos funciones (`docs/cambios-en-produccion.md` apartado C, anotando antes el commit actual) y **verificar con datos** (filas nuevas en `machine_counters` / `machines`, no solo `success` en el log). Ojo: la 1ª ejecución de `princity-sync` puede crear decenas de máquinas de golpe.
 > - 🔴 **`princity-alerts` sigue sin arreglar** (pasos 1 y 3 para esa función, y el aviso de la avalancha de alertas, más abajo).
 >

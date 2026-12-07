@@ -2,7 +2,7 @@ import { getPrincityClient }                      from '../_shared/princity-clie
 import { getAdminClient, updateHealth, writeLog } from '../_shared/db.ts'
 import { notifyAdmin }                            from '../_shared/notify.ts'
 import { isValidSecretKey }                       from '../_shared/secret-key.ts'
-import { dedupeDevicesBySerial }                  from '../_shared/princity-parse.ts'
+import { dedupeDevicesBySerial, planSync }        from '../_shared/princity-parse.ts'
 
 const FUNCTION_NAME = 'princity-sync'
 
@@ -128,73 +128,132 @@ async function runInitialImport(
   }
 }
 
+// `lastUpdate` NO viene en /v1/devices ni en /v1/deviceDetails (modelos Device v1 / DetailedDevice v1).
+// La fecha de última comunicación se toma de `currentCounter.date` («día en que se leyó el contador»)
+// de /v1/deviceDetails, y solo se pide para los candidatos a alta (equipos que aún no están en `machines`).
+interface V1DeviceDetails {
+  currentCounter?: { date?: string | null } | null
+}
+
+async function fetchLastSeen(
+  princity: ReturnType<typeof getPrincityClient>,
+  candidates: Array<{ id: string }>
+) {
+  const lastSeen = new Map<string, string | null>()
+  let failedCalls = 0
+  const batchSize = 10
+
+  for (let i = 0; i < candidates.length; i += batchSize) {
+    await Promise.all(
+      candidates.slice(i, i + batchSize).map(d =>
+        princity.getV1<V1DeviceDetails>('/v1/deviceDetails', { deviceId: d.id })
+          .then(details => { lastSeen.set(d.id, details.currentCounter?.date ?? null) })
+          .catch(err => {
+            console.error(`[princity-sync] deviceDetails fetch error for ${d.id}:`, err instanceof Error ? err.message : String(err))
+            failedCalls++
+          })
+      )
+    )
+  }
+
+  return { lastSeen, failedCalls }
+}
+
+// Lectura + decisión (idéntica en modo real y en simulación). No escribe nada.
+async function buildSyncPlan(
+  db: ReturnType<typeof getAdminClient>,
+  princity: ReturnType<typeof getPrincityClient>
+) {
+  const contracts = await princity.getV1<V1Contract[]>('/v1/contracts')
+  const { devices, failedCalls: deviceListFailures } = await fetchAllDevices(princity, contracts)
+
+  const { data: machineRows } = await db.from('machines').select('numero_serie, princity_device_id')
+  const existingMachines = new Map<string, string | null>(
+    (machineRows ?? []).map(m => [m.numero_serie as string, (m.princity_device_id as string | null) ?? null])
+  )
+
+  const { data: clientRows } = await db.from('clients').select('princity_company_id')
+  const existingClientPrefixes = new Set<string>(
+    (clientRows ?? []).map(c => c.princity_company_id as string).filter(Boolean)
+  )
+
+  // Detalle solo de los candidatos a alta
+  const candidates = devices.filter(d => {
+    const serie = String(d.serial ?? '').trim()
+    return serie && !existingMachines.has(serie)
+  })
+  const { lastSeen, failedCalls: detailFailures } = await fetchLastSeen(princity, candidates)
+
+  const plan = planSync({
+    contracts,
+    devices: devices.map(d => ({ ...d, lastSeen: lastSeen.get(d.id) ?? null })),
+    existingMachines,
+    existingClientPrefixes,
+    now: new Date(),
+  })
+
+  return {
+    plan,
+    companiesTotal: contracts.length,
+    devicesTotal:   devices.length,
+    failedCalls:    deviceListFailures + detailFailures,
+  }
+}
+
 async function runNormalSync(
   db: ReturnType<typeof getAdminClient>,
   princity: ReturnType<typeof getPrincityClient>
 ) {
+  const { plan, companiesTotal, devicesTotal, failedCalls } = await buildSyncPlan(db, princity)
   let created = 0
   let insertErrors = 0
   const newSerials: string[] = []
 
-  // 1. Contratos
-  const contracts = await princity.getV1<V1Contract[]>('/v1/contracts')
-
-  for (const c of contracts) {
-    const { data: existing } = await db.from('clients')
-      .select('id').eq('princity_company_id', c.prefix).maybeSingle()
-
-    if (!existing) {
-      await db.from('clients').insert({
-        nom_client:          c.location.name,
-        princity_company_id: c.prefix,
-        princity_prefix:     c.prefix,
-        adresse:             c.location.street ?? null,
-        ville:               c.location.city ?? null,
-        telephone:           c.location.phone ?? null,
-        email:               c.location.email ?? null,
-        ninea:               c.taxNumber ?? null,
-        active:              c.location.active ?? true,
-      })
-      await notifyAdmin(
-        `🆕 NOUVEAU CLIENT PRINCITY\nEntreprise: ${c.location.name}\nID Princity: ${c.prefix}\n→ À lier manuellement: /admin/clients`
-      )
-      created++
+  for (const c of plan.clientsToCreate) {
+    const { error } = await db.from('clients').insert({
+      nom_client:          c.location.name,
+      princity_company_id: c.prefix,
+      princity_prefix:     c.prefix,
+      adresse:             c.location.street ?? null,
+      ville:               c.location.city ?? null,
+      telephone:           c.location.phone ?? null,
+      email:               c.location.email ?? null,
+      ninea:               c.taxNumber ?? null,
+      active:              c.location.active ?? true,
+    })
+    if (error) {
+      console.error(`[princity-sync] client insert error (${c.prefix} ${c.location.name}):`, error.message)
+      insertErrors++
+      continue
     }
+    await notifyAdmin(
+      `🆕 NOUVEAU CLIENT PRINCITY\nEntreprise: ${c.location.name}\nID Princity: ${c.prefix}\n→ À lier manuellement: /admin/clients`
+    )
+    created++
   }
 
-  // 2. Equipos
-  const { devices, failedCalls } = await fetchAllDevices(princity, contracts)
-
-  for (const d of devices) {
-    const serie = String(d.serial ?? '').trim()
-    if (!serie) continue
-
-    const isColor = d.deviceModel?.color === true
-
-    const { data: existing } = await db.from('machines')
-      .select('numero_serie, princity_device_id').eq('numero_serie', serie).maybeSingle()
-
-    if (!existing) {
-      const { error } = await db.from('machines').insert({
-        numero_serie:       serie,
-        marque:             d.deviceModel?.manufacturer ?? 'Ricoh',
-        modele:             d.deviceModel?.name ?? '',
-        type:               isColor ? 'color' : 'noir_blanc',
-        princity_device_id: d.id,
-        princity_pending:   true,
-        active:             d.deviceStatus === 'ACTIVE',
-      })
-      if (error) {
-        console.error(`[princity-sync] machine insert error (${d.id} ${serie}):`, error.message)
-        insertErrors++
-        continue
-      }
-      newSerials.push(serie)
-      created++
-    } else if (!existing.princity_device_id) {
-      await db.from('machines').update({ princity_device_id: d.id })
-        .eq('numero_serie', serie)
+  for (const d of plan.machinesToCreate) {
+    const serie = String(d.serial).trim()
+    const { error } = await db.from('machines').insert({
+      numero_serie:       serie,
+      marque:             d.deviceModel?.manufacturer ?? 'Ricoh',
+      modele:             d.deviceModel?.name ?? '',
+      type:               d.deviceModel?.color === true ? 'color' : 'noir_blanc',
+      princity_device_id: d.id,
+      princity_pending:   true,
+      active:             d.deviceStatus === 'ACTIVE',
+    })
+    if (error) {
+      console.error(`[princity-sync] machine insert error (${d.id} ${serie}):`, error.message)
+      insertErrors++
+      continue
     }
+    newSerials.push(serie)
+    created++
+  }
+
+  for (const d of plan.machinesToLink) {
+    await db.from('machines').update({ princity_device_id: d.id }).eq('numero_serie', String(d.serial).trim())
   }
 
   // Un solo aviso: la primera ejecución tras el arreglo puede crear decenas de máquinas de golpe
@@ -207,7 +266,44 @@ async function runNormalSync(
     )
   }
 
-  return { created, companiesTotal: contracts.length, devicesTotal: devices.length, failedCalls, insertErrors }
+  return { created, companiesTotal, devicesTotal, failedCalls, insertErrors, skippedMachines: plan.machinesSkipped.length }
+}
+
+// Simulación: misma lectura y misma decisión que runNormalSync, pero sin escribir nada.
+async function runDryRun(
+  db: ReturnType<typeof getAdminClient>,
+  princity: ReturnType<typeof getPrincityClient>
+) {
+  const { plan, companiesTotal, devicesTotal, failedCalls } = await buildSyncPlan(db, princity)
+
+  return {
+    counts: {
+      companiesTotal,
+      devicesTotal,
+      clientsToCreate:  plan.clientsToCreate.length,
+      machinesToCreate: plan.machinesToCreate.length,
+      machinesSkipped:  plan.machinesSkipped.length,
+      sinFecha:         plan.machinesSkipped.filter(s => s.reason === 'sin_fecha').length,
+      antigua:          plan.machinesSkipped.filter(s => s.reason === 'antigua').length,
+      machinesToLink:   plan.machinesToLink.length,
+      failedCalls,
+    },
+    clientsToCreate: plan.clientsToCreate.map(c => ({ prefix: c.prefix, name: c.location.name })),
+    machinesToCreate: plan.machinesToCreate.map(d => ({
+      serial:   d.serial,
+      model:    d.deviceModel?.name ?? null,
+      client:   d.companyName,
+      status:   d.deviceStatus,
+      lastSeen: d.lastSeen,
+    })),
+    machinesSkipped: plan.machinesSkipped.map(s => ({
+      serial:   s.device.serial,
+      client:   s.device.companyName,
+      reason:   s.reason,
+      lastSeen: s.device.lastSeen,
+    })),
+    machinesToLink: plan.machinesToLink.map(d => ({ serial: d.serial, princityDeviceId: d.id })),
+  }
 }
 
 Deno.serve(async (req: Request) => {
@@ -215,13 +311,14 @@ Deno.serve(async (req: Request) => {
   const princity = getPrincityClient()
 
   const body = await req.json().catch(() => ({})) as { mode?: string }
-  const mode = body.mode === 'initial' ? 'initial' : 'normal'
+  const mode = body.mode === 'initial' || body.mode === 'dry-run' ? body.mode : 'normal'
 
   // El modo 'initial' ejecuta wipe_data_tables (TRUNCATE de clientes, contratos, máquinas,
   // incidencias, contadores…): exige una secret key del proyecto en Authorization, que solo
-  // envía la Server Action de /admin/princity (createAdminClient). El cron diario llama sin
-  // Authorization y en modo 'normal', que solo inserta lo que falta.
-  if (mode === 'initial') {
+  // envía la Server Action de /admin/princity (createAdminClient). El modo 'dry-run' (simulación
+  // de 'normal' sin escribir nada) devuelve nombres de clientes: exige la misma clave.
+  // El cron diario llama sin Authorization y en modo 'normal', que solo inserta lo que falta.
+  if (mode === 'initial' || mode === 'dry-run') {
     const auth  = req.headers.get('Authorization') ?? ''
     const token = auth.startsWith('Bearer ') ? auth.slice(7) : ''
     if (!isValidSecretKey(token)) {
@@ -233,6 +330,12 @@ Deno.serve(async (req: Request) => {
   }
 
   try {
+    if (mode === 'dry-run') {
+      return new Response(JSON.stringify({ ok: true, mode, ...await runDryRun(db, princity) }), {
+        headers: { 'Content-Type': 'application/json' },
+      })
+    }
+
     let result: Record<string, number>
 
     if (mode === 'initial') {
@@ -257,7 +360,7 @@ Deno.serve(async (req: Request) => {
       recordsProcessed: (result.companiesTotal ?? 0) + (result.devicesTotal ?? 0),
       recordsCreated:   result.created ?? (result.clientsCreated ?? 0) + (result.machinesCreated ?? 0),
       errorMessage:     failures > 0
-        ? `${result.failedCalls ?? 0} llamadas a /v1/devices fallidas, ${result.insertErrors ?? 0} inserciones fallidas`
+        ? `${result.failedCalls ?? 0} llamadas a /v1/devices o /v1/deviceDetails fallidas, ${result.insertErrors ?? 0} inserciones fallidas`
         : undefined,
     })
 
@@ -268,6 +371,14 @@ Deno.serve(async (req: Request) => {
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err)
     console.error(`[${FUNCTION_NAME}]`, msg)
+
+    if (mode === 'dry-run') {
+      return new Response(JSON.stringify({ ok: false, error: msg }), {
+        status:  500,
+        headers: { 'Content-Type': 'application/json' },
+      })
+    }
+
     await updateHealth(db, FUNCTION_NAME, false, msg).catch(() => {})
     await writeLog(db, {
       functionName:     FUNCTION_NAME,
