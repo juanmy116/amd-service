@@ -323,6 +323,12 @@ técnico logueado mientras la etiqueta no lleve firma).
 > GET /v1/devices?contract=16                   # ❌ 400 "Provided contract doesn't exist"
 > ```
 >
+> ### Estado del arreglo (2026-12-07)
+>
+> - ✅ **En código, sin desplegar** (rama `fix/princity-contadores-sync`): `princity-counters` (clave corta) y `princity-sync` (`status` `ACTIVE`+`INACTIVE`, errores visibles, un solo aviso resumen).
+> - ⏳ **Queda:** desplegar las dos funciones (`docs/cambios-en-produccion.md` apartado C, anotando antes el commit actual) y **verificar con datos** (filas nuevas en `machine_counters` / `machines`, no solo `success` en el log). Ojo: la 1ª ejecución de `princity-sync` puede crear decenas de máquinas de golpe.
+> - 🔴 **`princity-alerts` sigue sin arreglar** (pasos 1 y 3 para esa función, y el aviso de la avalancha de alertas, más abajo).
+>
 > ### Pasos para arreglarlo
 >
 > 1. **Corregir la lectura de la respuesta v3** en `princity-counters` y `princity-alerts`: leer la

@@ -40,6 +40,21 @@ export function parseBillingCounter(entry: Record<string, unknown>): BillingCoun
   }
 }
 
+/** Un mismo serial puede salir en varios contratos o estados: se queda uno, con prioridad al ACTIVE. */
+export function dedupeDevicesBySerial<T extends { serial?: string; deviceStatus?: string }>(devices: T[]): T[] {
+  const bySerial = new Map<string, T>()
+  const withoutSerial: T[] = []
+
+  for (const d of devices) {
+    const serial = String(d.serial ?? '').trim()
+    if (!serial) { withoutSerial.push(d); continue }
+    const prev = bySerial.get(serial)
+    if (!prev || (prev.deviceStatus !== 'ACTIVE' && d.deviceStatus === 'ACTIVE')) bySerial.set(serial, d)
+  }
+
+  return [...bySerial.values(), ...withoutSerial]
+}
+
 function toCounter(value: unknown): number | null {
   if (value === null || value === undefined || value === '') return null
   const n = Number(value)

@@ -1,5 +1,18 @@
 import { describe, expect, it } from 'vitest'
-import { parseBillingCounter } from './princity-parse'
+import { dedupeDevicesBySerial, parseBillingCounter } from './princity-parse'
+
+describe('dedupeDevicesBySerial', () => {
+  it('mismo serial: prioridad al ACTIVE, sea cual sea el orden', () => {
+    const a = { id: '1-0', serial: 'S1', deviceStatus: 'INACTIVE' }
+    const b = { id: '2-0', serial: 'S1', deviceStatus: 'ACTIVE' }
+    expect(dedupeDevicesBySerial([a, b])).toEqual([b])
+    expect(dedupeDevicesBySerial([b, a])).toEqual([b])
+  })
+
+  it('series distintas se conservan y las vacías no se mezclan', () => {
+    expect(dedupeDevicesBySerial([{ serial: 'S1' }, { serial: 'S2' }, { serial: '' }, {}])).toHaveLength(4)
+  })
+})
 
 describe('parseBillingCounter', () => {
   it('clave corta: lee fecha y contadores', () => {
