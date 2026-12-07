@@ -6,7 +6,17 @@
 
 ---
 
-## 📍 Por dónde seguir (al 2026-10-30)
+## 📍 Por dónde seguir (al 2026-12-07)
+
+> **2026-12-07:** **sincronización de Princity arreglada y en prod, y base limpiada** (PR #217, merge
+> `28c03fe`). `princity-sync` solo da de alta máquinas que han comunicado en los últimos 30 días y
+> clientes que tengan alguna, y tiene modo simulación. Borradas 36 máquinas y 34 clientes sin contrato
+> ni actividad (quedan **118 máquinas y 38 clientes**; copia y `deshacer.sql` en
+> `../backups/2026-12-07-antes-limpieza-princity/`). **Decisiones del usuario:** los contadores de
+> Princity quedan fuera de la app por ahora (`princity-counters` corregida pero sin publicar); las
+> alertas se abordan después; «2AS» y «2AS TECHNCS» son empresas distintas. **Queda:** añadir a su
+> contrato `W512J900206` (NEW MARITIME), `E175M330058` (SOGEST) y `CH3A000734` (CLINIQUE DE L'AMITIE).
+> Detalle en la sección de Princity, «Estado del arreglo (2026-12-07)».
 
 > **2026-10-30:** **técnicos y Atelier crean averías** (tanda 6 del pulido, fila 16) **en prod** desde
 > las ~09:50 GMT (PR #213, merge `4ff6f69`, migración `20261029100000` aplicada; copia previa en
@@ -325,7 +335,7 @@ técnico logueado mientras la etiqueta no lleve firma).
 >
 > ### Estado del arreglo (2026-12-07)
 >
-> - ✅ **En código, sin desplegar** (rama `fix/princity-contadores-sync`): `princity-counters` (clave corta) y `princity-sync` (`status` `ACTIVE`+`INACTIVE`, errores visibles, un solo aviso resumen).
+> - ✅ **Corregidas en código** (PR #217, merge `28c03fe`): `princity-counters` (clave corta) y `princity-sync` (`status` `ACTIVE`+`INACTIVE`, errores visibles, un solo aviso resumen).
 > - ✅ **`princity-sync` (modo normal) solo trae máquinas con comunicación en los últimos 30 días y clientes que tengan alguna**, y tiene **modo simulación** (`POST {"mode":"dry-run"}` + `Authorization: Bearer <secret key>`, no escribe nada; con `"assumeCleanup":true` simula el estado tras borrar máquinas/clientes sin contrato). ⚠️ El campo de fecha (`currentCounter.date` de `/v1/deviceDetails`; `lastUpdate` no está en esa respuesta según la doc) **no está verificado contra la API real**: pendiente de comprobar con la primera simulación (si viene vacío todo saldrá `sin_fecha` y no se crearía nada).
 > - ✅ **`princity-sync` publicada el 2026-12-07** desde la rama (PR #217, antes del merge) y simulación verificada contra la API real: la fecha `currentCounter.date` llega bien. Ese día se **limpió la BD**: borradas 36 máquinas y 34 clientes sin contrato y sin actividad en Princity (quedan 118 máquinas y 38 clientes); copia y `deshacer.sql` en `../backups/2026-12-07-antes-limpieza-princity/`.
 > - ⏸️ **`princity-counters`: corregida en código pero NO publicada, por decisión del usuario (2026-12-07): de momento los contadores de Princity se quedan fuera de la app.** Cuando se retome: publicarla (`docs/cambios-en-produccion.md` apartado C) y verificar con datos (filas nuevas en `machine_counters`).
