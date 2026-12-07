@@ -15,7 +15,7 @@ Aplicación web para la gestión de incidencias (SAV) de AMD Service, empresa de
 
 ## Estado actual del desarrollo
 
-La app SAV está **completa y en producción** (`https://amd-service.vercel.app`). Último merge: PR #213 (2026-10-30).
+La app SAV está **completa y en producción** (`https://amd-service.vercel.app`). Último merge: PR #217 (2026-12-07).
 
 **Hitos recientes (septiembre–octubre 2026):**
 - **Técnicos y Atelier crean averías** (2026-10-30, PR #213, en prod; plan en `docs/superpowers/plans/2026-10-29-tecnicos-atelier-crean-averias.md`, tanda 6 del pulido): casilla «Peut signaler des pannes» por técnico en `/admin/team/[id]` (`profiles.can_create_incidents`) → botón «Signaler une panne» en `/tech/scan/[serie]` (entra `nouveau` sin asignar); **burbuja roja «+»** en el kiosko (Carte y Kanban) para crear una panne o una **recogida** (categoría nueva `recuperation`, motivo en el título: no manda encuesta, no se ve en el portal y no saca la máquina del contrato). Lo que crea el kiosko no hace sonar la campana. Núcleo en `src/lib/staffIncident(.server).ts`. Migración `20261029100000`, reversión en `docs/rollback-2026-10-29-crear-averias.md`. Issa Ba y Modu Dieme activados y kiosko probado en la TV (2026-10-30); «Signaler une panne» confirmado en uso (2026-11-03).
@@ -33,7 +33,7 @@ La app SAV está **completa y en producción** (`https://amd-service.vercel.app`
 - **Kiosko del taller** (#125–#137): dashboard en TV con mapa de Dakar, campana y Raspberry en el taller, cerrado y verificado.
 - **Facturación APAGADA a propósito** (#122): candado en BD hasta validar el SAV en uso real. Encenderla es un `UPDATE`.
 
-**Lo que NO funciona ahora mismo** (detalle en `docs/pendientes.md`): los tres crons de Princity se ejecutan a diario y **no importan ni un dato** desde hace meses; y el aviso de mantenimientos atrasados **nunca se envía**.
+**Lo que NO funciona ahora mismo** (detalle en `docs/pendientes.md`): de Princity, las **alertas** (`princity-alerts`) siguen sin crear averías y los **contadores** (`princity-counters`) están corregidos en código pero sin publicar por decisión del usuario (la sincronización de máquinas y clientes sí funciona desde el 2026-12-07, PR #217); y el aviso de mantenimientos atrasados **nunca se envía**.
 
 Detalle en `docs/architecture.md` y en las memorias del proyecto.
 
