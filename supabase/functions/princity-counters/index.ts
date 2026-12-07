@@ -2,6 +2,7 @@ import { getPrincityClient }                      from '../_shared/princity-clie
 import { getAdminClient, updateHealth, writeLog } from '../_shared/db.ts'
 import { notifyAdmin }                            from '../_shared/notify.ts'
 import { rejectUnlessPrincityCron }               from '../_shared/princity-cron-auth.ts'
+import { parseBillingCounter }                    from '../_shared/princity-parse.ts'
 
 const FUNCTION_NAME = 'princity-counters'
 
@@ -20,6 +21,7 @@ Deno.serve(async (req: Request) => {
   let processed = 0
   let created   = 0
   let errors    = 0
+  let fetchErrors = 0
 
   try {
     const { data: lines } = await db
@@ -74,21 +76,24 @@ Deno.serve(async (req: Request) => {
           'BillingCounter.endColor',
           'BillingCounter.deviceId',
         ],
-      }).catch(() => [])
+      }).catch(err => {
+        console.error(`[princity-counters] fetch error for ${m.numero_serie}:`, err instanceof Error ? err.message : String(err))
+        fetchErrors++
+        return []
+      })
 
       if (!entries.length) continue
 
-      const entry       = entries[0]
-      const counterDate = String(entry['BillingCounter.date'] ?? '')
-      if (!counterDate) continue
-
-      // year/month/day se derivan de la FECHA REAL de la lectura (BillingCounter.date),
+      // year/month/day se derivan de la FECHA REAL de la lectura (`date` de la respuesta),
       // no de la fecha de ejecución del cron. Se mantiene la cota al mes actual (el cron
       // solo recoge el relevé del periodo en curso).
-      const [cYear, cMonth, cDayRaw] = counterDate.split('-').map(Number)
-      const counterDay = cDayRaw || 1
+      const reading = parseBillingCounter(entries[0])
+      if (!reading) {
+        console.warn(`[princity-counters] entrée illisible pour ${m.numero_serie} — ignorée`)
+        continue
+      }
+      const { readingDate, year: cYear, month: cMonth, day: counterDay } = reading
       if (cYear !== year || cMonth !== month) continue
-      const readingDate = `${cYear}-${String(cMonth).padStart(2, '0')}-${String(counterDay).padStart(2, '0')}`
 
       // Atribución por FECHA REAL: la lectura pertenece a la línea VIGENTE en counterDate, no a
       // «la línea abierta hoy» (un reemplazo intra-mes puede dejar la lectura en la línea
@@ -133,8 +138,8 @@ Deno.serve(async (req: Request) => {
         year:                cYear,
         month:               cMonth,
         day:                 counterDay,
-        counter_bw:    Number(entry['BillingCounter.endMono']   ?? 0),
-        counter_color: Number(entry['BillingCounter.endColor']  ?? 0),
+        counter_bw:    reading.counterBw,
+        counter_color: reading.counterColor,
         status:        'actif',
         notes:         'Importé automatiquement depuis Princity API',
         recorded_by:   null,
@@ -160,6 +165,8 @@ Deno.serve(async (req: Request) => {
       created++
     }
 
+    errors += fetchErrors
+
     if (created > 0 || errors > 0) {
       await notifyAdmin(
         `📊 COMPTEURS IMPORTÉS\nMachines traitées: ${processed}\nImportés: ${created}\nErreurs: ${errors}`
@@ -173,7 +180,7 @@ Deno.serve(async (req: Request) => {
       status:           errors > 0 ? 'partial' : 'success',
       recordsProcessed: processed,
       recordsCreated:   created,
-      errorMessage:     errors > 0 ? `${errors} errores de inserción` : undefined,
+      errorMessage:     errors > 0 ? `${errors} errores (${fetchErrors} en la lectura de Princity, ${errors - fetchErrors} al insertar)` : undefined,
     })
 
     return new Response(JSON.stringify({ ok: true, processed, created, errors }), {
