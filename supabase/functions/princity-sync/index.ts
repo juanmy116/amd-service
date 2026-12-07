@@ -159,22 +159,56 @@ async function fetchLastSeen(
   return { lastSeen, failedCalls }
 }
 
+// Supabase corta cada consulta a 1000 filas: se lee por páginas hasta agotar la tabla.
+async function selectAll<T>(
+  page: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: { message: string } | null }>
+): Promise<T[]> {
+  const pageSize = 1000
+  const rows: T[] = []
+  for (let from = 0; ; from += pageSize) {
+    const { data, error } = await page(from, from + pageSize - 1)
+    if (error) throw new Error(`DB_READ_FAILED: ${error.message}`)
+    rows.push(...(data ?? []))
+    if ((data ?? []).length < pageSize) return rows
+  }
+}
+
 // Lectura + decisión (idéntica en modo real y en simulación). No escribe nada.
+// `assumeCleanup` (solo simulación): trata como existentes únicamente las máquinas con línea de
+// contrato abierta y los clientes con algún contrato, es decir, lo que quedará tras la limpieza.
 async function buildSyncPlan(
   db: ReturnType<typeof getAdminClient>,
-  princity: ReturnType<typeof getPrincityClient>
+  princity: ReturnType<typeof getPrincityClient>,
+  assumeCleanup = false
 ) {
   const contracts = await princity.getV1<V1Contract[]>('/v1/contracts')
   const { devices, failedCalls: deviceListFailures } = await fetchAllDevices(princity, contracts)
 
-  const { data: machineRows } = await db.from('machines').select('numero_serie, princity_device_id')
-  const existingMachines = new Map<string, string | null>(
-    (machineRows ?? []).map(m => [m.numero_serie as string, (m.princity_device_id as string | null) ?? null])
+  let machineRows = await selectAll<{ numero_serie: string; princity_device_id: string | null }>(
+    (from, to) => db.from('machines').select('numero_serie, princity_device_id').order('numero_serie').range(from, to)
+  )
+  let clientRows = await selectAll<{ id: number; princity_company_id: string | null }>(
+    (from, to) => db.from('clients').select('id, princity_company_id').order('id').range(from, to)
   )
 
-  const { data: clientRows } = await db.from('clients').select('princity_company_id')
+  if (assumeCleanup) {
+    const openLines = await selectAll<{ machine_id: string }>(
+      (from, to) => db.from('contract_machines').select('machine_id').is('date_fin', null).order('id').range(from, to)
+    )
+    const contractRows = await selectAll<{ client_id: number }>(
+      (from, to) => db.from('contracts').select('client_id').order('id').range(from, to)
+    )
+    const serialsWithLine   = new Set(openLines.map(l => l.machine_id))
+    const clientsWithContract = new Set(contractRows.map(c => c.client_id))
+    machineRows = machineRows.filter(m => serialsWithLine.has(m.numero_serie))
+    clientRows  = clientRows.filter(c => clientsWithContract.has(c.id))
+  }
+
+  const existingMachines = new Map<string, string | null>(
+    machineRows.map(m => [m.numero_serie, m.princity_device_id ?? null])
+  )
   const existingClientPrefixes = new Set<string>(
-    (clientRows ?? []).map(c => c.princity_company_id as string).filter(Boolean)
+    clientRows.map(c => c.princity_company_id).filter((p): p is string => !!p)
   )
 
   // Detalle solo de los candidatos a alta
@@ -197,6 +231,8 @@ async function buildSyncPlan(
     companiesTotal: contracts.length,
     devicesTotal:   devices.length,
     failedCalls:    deviceListFailures + detailFailures,
+    existingMachinesCount: existingMachines.size,
+    existingClientsCount:  existingClientPrefixes.size,
   }
 }
 
@@ -272,12 +308,17 @@ async function runNormalSync(
 // Simulación: misma lectura y misma decisión que runNormalSync, pero sin escribir nada.
 async function runDryRun(
   db: ReturnType<typeof getAdminClient>,
-  princity: ReturnType<typeof getPrincityClient>
+  princity: ReturnType<typeof getPrincityClient>,
+  assumeCleanup: boolean
 ) {
-  const { plan, companiesTotal, devicesTotal, failedCalls } = await buildSyncPlan(db, princity)
+  const { plan, companiesTotal, devicesTotal, failedCalls, existingMachinesCount, existingClientsCount } =
+    await buildSyncPlan(db, princity, assumeCleanup)
 
   return {
+    assumeCleanup,
     counts: {
+      existingMachinesCount,
+      existingClientsCount,
       companiesTotal,
       devicesTotal,
       clientsToCreate:  plan.clientsToCreate.length,
@@ -310,7 +351,7 @@ Deno.serve(async (req: Request) => {
   const db       = getAdminClient()
   const princity = getPrincityClient()
 
-  const body = await req.json().catch(() => ({})) as { mode?: string }
+  const body = await req.json().catch(() => ({})) as { mode?: string; assumeCleanup?: boolean }
   const mode = body.mode === 'initial' || body.mode === 'dry-run' ? body.mode : 'normal'
 
   // El modo 'initial' ejecuta wipe_data_tables (TRUNCATE de clientes, contratos, máquinas,
@@ -331,7 +372,7 @@ Deno.serve(async (req: Request) => {
 
   try {
     if (mode === 'dry-run') {
-      return new Response(JSON.stringify({ ok: true, mode, ...await runDryRun(db, princity) }), {
+      return new Response(JSON.stringify({ ok: true, mode, ...await runDryRun(db, princity, body.assumeCleanup === true) }), {
         headers: { 'Content-Type': 'application/json' },
       })
     }
