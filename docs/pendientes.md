@@ -327,7 +327,8 @@ técnico logueado mientras la etiqueta no lleve firma).
 >
 > - ✅ **En código, sin desplegar** (rama `fix/princity-contadores-sync`): `princity-counters` (clave corta) y `princity-sync` (`status` `ACTIVE`+`INACTIVE`, errores visibles, un solo aviso resumen).
 > - ✅ **`princity-sync` (modo normal) solo trae máquinas con comunicación en los últimos 30 días y clientes que tengan alguna**, y tiene **modo simulación** (`POST {"mode":"dry-run"}` + `Authorization: Bearer <secret key>`, no escribe nada; con `"assumeCleanup":true` simula el estado tras borrar máquinas/clientes sin contrato). ⚠️ El campo de fecha (`currentCounter.date` de `/v1/deviceDetails`; `lastUpdate` no está en esa respuesta según la doc) **no está verificado contra la API real**: pendiente de comprobar con la primera simulación (si viene vacío todo saldrá `sin_fecha` y no se crearía nada).
-> - ⏳ **Queda:** desplegar las dos funciones (`docs/cambios-en-produccion.md` apartado C, anotando antes el commit actual) y **verificar con datos** (filas nuevas en `machine_counters` / `machines`, no solo `success` en el log). Ojo: la 1ª ejecución de `princity-sync` puede crear decenas de máquinas de golpe.
+> - ✅ **`princity-sync` publicada el 2026-12-07** desde la rama (PR #217, antes del merge) y simulación verificada contra la API real: la fecha `currentCounter.date` llega bien. Ese día se **limpió la BD**: borradas 36 máquinas y 34 clientes sin contrato y sin actividad en Princity (quedan 118 máquinas y 38 clientes); copia y `deshacer.sql` en `../backups/2026-12-07-antes-limpieza-princity/`.
+> - ⏳ **Queda:** mergear el PR #217, publicar `princity-counters` (`docs/cambios-en-produccion.md` apartado C) y **verificar con datos** (filas nuevas en `machine_counters`, no solo `success` en el log).
 > - 🔴 **`princity-alerts` sigue sin arreglar** (pasos 1 y 3 para esa función, y el aviso de la avalancha de alertas, más abajo).
 >
 > ### Pasos para arreglarlo
