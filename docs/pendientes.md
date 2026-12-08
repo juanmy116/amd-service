@@ -6,7 +6,54 @@
 
 ---
 
-## 📍 Por dónde seguir (al 2026-12-07)
+## 📍 Por dónde seguir (al 2026-12-08)
+
+> **2026-12-08:** sesión **solo de consulta** (sin cambios de código ni de producción). Se contrastó el
+> parque de **2AS** (`099-28`) con el listado del cliente (`2AS 2026-11.xlsx`, fuera de git) y se revisó
+> el estado de Princity. **Tareas pendientes que deja:**
+>
+> 1. **Registrar 8 sustituciones de máquinas de 2AS** (la app tiene la antigua, el cliente ya tiene la
+>    nueva; las 8 nuevas no existen en `machines`). Hacerlo con «Remplacer la machine»
+>    (`replace_contract_machine`), que **exige fecha y 4 contadores** por cambio (salida y entrada,
+>    B/N y color). **Falta que el usuario decida:** contadores reales del día del cambio (hojas de
+>    intervención) o estimados (última lectura de la app para la que sale, lectura del 29/10/2026 del
+>    Excel para la que entra, anotando «contador estimado»); y la **fecha de instalación de COMPTA**.
+>    Al ser datos de prod: copia previa, ensayo en local y `deshacer.sql` (`docs/cambios-en-produccion.md`).
+>
+>    | Emplazamiento | Sale (en la app) | Entra (lista del cliente) | Instalada |
+>    |---|---|---|---|
+>    | QUALITE | `E155MB33790` | `E153MC31250` (Ricoh MP C3003) | 2026-10-12 |
+>    | OPERATION 1 | `V9314701501` | `E165M430045` (Ricoh MP C3503) | 2026-09-24 |
+>    | OPERATION 2 | `V9313700901` | `E155M333928` (Ricoh MP C3003) | 2026-09-24 |
+>    | OPERATION BACKUPS | `V9323802320` | `V9613000904` (Ricoh MP C4501) | 2026-09-22 |
+>    | CARGO TRANING / MME NDIAYE | `V9314300528` | `V9323701658` (Ricoh MP C3001) | 2026-09-02 |
+>    | FRET IMPORT 2 | `W512J701832` | `V9323070904` (Ricoh MP C3001) | 2026-07-31 |
+>    | SOUS SOL 1 | `CH3A000736` | `CH3A000752` (Pantum M7105DW) | 2026-07-03 |
+>    | COMPTA | `W503K500477` | `E153M930277` (Ricoh MP C3003) | sin fecha |
+>
+> 2. **Retoques menores del parque de 2AS**, en la misma operación: emplazamientos cruzados
+>    (`CH3A000745` es DUTY y `V9314300515` es CALL CENTER según el cliente; la app los tiene al revés) y
+>    dos modelos que no coinciden (`V9603500312`: C4501 cliente / C5501 app; `W542J500806`: C5503
+>    cliente / C5502 app; confirmar cuál es el bueno antes de tocar).
+> 3. **Contadores de Princity — APLAZADO por el usuario** («en el futuro»). Cuando se retome: publicar
+>    `princity-counters` y enlazar con Princity las máquinas de 2AS que no tienen `princity_device_id`
+>    (25 de 40 hoy; `E214JB00014` lleva `6-1`, que no es el prefijo de 2AS). En `machine_counters` 2AS
+>    solo tiene lecturas de marzo y abril de 2026 (OCR por email, última 2026-04-29).
+> 4. **Avisos técnicos de Princity — APLAZADO por el usuario** («en el futuro»). `princity-alerts` sigue
+>    leyendo `entry['Alert.*']`: tabla `princity_alerts` vacía; en 30 días, 641 ejecuciones «success»
+>    con 0 guardadas y 79 cortadas por «The signal has been aborted». Al retomarlo: filtro por fecha
+>    (unas 330 alertas activas, algunas de 2024) y un modo simulación para ver alertas reales sin
+>    guardar ni avisar. Detalle en la sección de Princity.
+> 5. **14 máquinas sin contrato ni cliente** (de 118; las otras 104 tienen los dos). Incluyen las 3 ya
+>    apuntadas abajo (`W512J900206`, `E175M330058`, `CH3A000734`); el resto, por decidir: `E153M631549`
+>    y `E155M131075` (Princity: DELTA MEDICAL), `E155MB21121` (VISIBLE SUARL), `E205R162019` (AFRICA
+>    GREENTEC-SENEGAL), `E206R160828` (EMS2 INTEGRAL SENEGAL SAS), `V9314071330` (2AS TECHNCS),
+>    `W492K900649` y `W493K503429` (MICROSEN), `W493K204103` (SACOM SUARL), `W493K302489` (ENERGECO
+>    AFRIQUE), `W493K302507` (ENERGECIO AFRIQUE).
+> 6. **`E165M830046` no cuadra:** está en el contrato `086-033` (TECTRA SENEGAL) pero su id de Princity
+>    (`16-16`) es de CLINIQUE DE L'AMITIE. Preguntar dónde está de verdad.
+>
+> Listado completo del parque a 2026-12-07 (máquina, contrato, cliente): `../maquinas-contratos-clientes-2026-12-07.xlsx` (fuera de git).
 
 > **2026-12-07:** **sincronización de Princity arreglada y en prod, y base limpiada** (PR #217, merge
 > `28c03fe`). `princity-sync` solo da de alta máquinas que han comunicado en los últimos 30 días y
